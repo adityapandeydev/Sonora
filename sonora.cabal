@@ -4,6 +4,7 @@ version:            0.1.0.0
 synopsis:           Functional music synthesis and composition engine
 description:        A pure functional music synthesis, DSP, and composition engine written in Haskell.
 license:            MIT
+license-file:       LICENSE
 author:             Sonora Team
 maintainer:         sonora@example.com
 category:           Sound, Music, DSP

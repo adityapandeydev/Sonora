@@ -259,8 +259,12 @@ maxVersions :: Int
 maxVersions = 30
 
 data Session = Session
-    { sConfig :: !SessionConfig
-    , sState  :: !(MVar St)
+    { sConfig   :: !SessionConfig
+    , sState    :: !(MVar St)
+      -- | Held while deciding about or touching the autosave file, so a
+      -- write in progress always finishes before the file is removed or
+      -- written again. Always taken before 'sState'.
+    , sRecovery :: !(MVar ())
     }
 
 newSession :: SessionConfig -> IO Session
@@ -298,11 +302,15 @@ newSessionState cfg = Session cfg <$> newMVar St
     , stRecoveryPending = False
     , stAutosaver = Nothing
     }
+    <*> newMVar ()
 
 -- | Stop rendering and playback and release the audio device.
 closeSession :: Session -> IO ()
-closeSession s = do
-  _ <- try (autosaveNow s) :: IO (Either SomeException ())
+closeSession s = withMVar (sRecovery s) $ \_ -> do
+  -- Stop the autosaver first; holding the recovery lock, it cannot be
+  -- writing. Then keep the latest unsaved work.
+  withMVar (sState s) (\st -> forM_ (stAutosaver st) killThread)
+  _ <- try (autosaveLocked s) :: IO (Either SomeException ())
   modifyMVar_ (sState s) $ \st -> do
     forM_ (stRunning st) (killThread . jobThread)
     forM_ (stWatcher st) killThread
@@ -635,7 +643,7 @@ toLowerAscii c = if c >= 'A' && c <= 'Z' then toEnum (fromEnum c + 32) else c
 -- | Save the whole project. Without a path, to where it was opened or last
 -- saved. A failed save leaves any existing file as it was.
 saveProject :: Session -> Maybe FilePath -> IO (Either ServiceError Value)
-saveProject s requested = modifyMVar (sState s) $ \st -> case requested `orElse` stFile st of
+saveProject s requested = withMVar (sRecovery s) $ \_ -> modifyMVar (sState s) $ \st -> case requested `orElse` stFile st of
     Nothing -> return (st, Left (invalidParams [ParamError "path" "Choose where to save the project"]))
     Just path -> do
         problems <- targetProblems projectExtension "a project" path
@@ -646,7 +654,10 @@ saveProject s requested = modifyMVar (sState s) $ \st -> case requested `orElse`
             case result of
                 Left e -> return (st, Left (serviceError FileError (writeFailure "Saving failed" path e)))
                 Right () -> do
-                    let st' = st { stFile = Just path, stSavedRevision = projectRevision p }
+                    -- Nothing is unsaved now: the autosave goes at once, so a
+                    -- crash in the next moments cannot offer saved work back.
+                    forM_ (sessionRecoveryDir (sConfig s)) removeAutosave
+                    let st' = st { stFile = Just path, stSavedRevision = projectRevision p, stAutosaved = Nothing }
                     v <- projectViewLocked st'
                     return (st', Right v)
   where
@@ -742,7 +753,11 @@ startAutosaver s = case sessionRecoveryDir (sConfig s) of
 -- | Write unsaved work if it changed since the last autosave, or remove the
 -- autosave once nothing is unsaved. The file is written outside the lock.
 autosaveNow :: Session -> IO ()
-autosaveNow s = case sessionRecoveryDir (sConfig s) of
+autosaveNow s = withMVar (sRecovery s) (\_ -> autosaveLocked s)
+
+-- | 'autosaveNow' with the recovery lock already held.
+autosaveLocked :: Session -> IO ()
+autosaveLocked s = case sessionRecoveryDir (sConfig s) of
     Nothing -> return ()
     Just dir -> do
         todo <- modifyMVar (sState s) $ \st -> do
@@ -770,7 +785,7 @@ autosaveNow s = case sessionRecoveryDir (sConfig s) of
 checkRecovery :: Session -> IO Value
 checkRecovery s = case sessionRecoveryDir (sConfig s) of
     Nothing -> return (object ["available" .= False])
-    Just dir -> modifyMVar (sState s) $ \st ->
+    Just dir -> withMVar (sRecovery s) $ \_ -> modifyMVar (sState s) $ \st ->
         if not (stRecoveryPending st) then return (st, object ["available" .= False]) else do
             found <- findAutosave dir
             case found of
@@ -792,7 +807,7 @@ checkRecovery s = case sessionRecoveryDir (sConfig s) of
 restoreRecovery :: Session -> Emit -> IO (Either ServiceError Value)
 restoreRecovery s emit = case sessionRecoveryDir (sConfig s) of
     Nothing -> return (Left (serviceError InvalidValue "There is nothing to recover"))
-    Just dir -> do
+    Just dir -> withMVar (sRecovery s) $ \_ -> do
         found <- findAutosave dir
         case found of
             Recoverable info (ProjectFile p versions) -> fmap Right . modifyMVar (sState s) $ \st -> do
@@ -806,7 +821,7 @@ restoreRecovery s emit = case sessionRecoveryDir (sConfig s) of
 -- | Drop unsaved work: the autosave from before, or the current changes when
 -- the user closes without saving.
 discardRecovery :: Session -> IO Value
-discardRecovery s = modifyMVar (sState s) $ \st -> do
+discardRecovery s = withMVar (sRecovery s) $ \_ -> modifyMVar (sState s) $ \st -> do
     forM_ (sessionRecoveryDir (sConfig s)) removeAutosave
     return ( st { stRecoveryPending = False, stSavedRevision = projectRevision (stProject st), stAutosaved = Nothing }
            , object ["discarded" .= True] )

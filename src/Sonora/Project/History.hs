@@ -61,7 +61,11 @@ record now change before after h
             | Just g <- changeGroup change
             , changeGroup (stepChange s) == Just g
             , now - stepAt s <= changeMerge change
-            -> History (s { stepAt = now } : rest) []
+            -> if sameContent (stepBefore s) after
+                -- Back where the step began (typed and deleted, nudged and
+                -- nudged back): nothing is left to undo.
+                then History rest []
+                else History (s { stepAt = now } : rest) []
         _ -> History (take historyLimit (Step before change now : past h)) []
 
 -- | Go back one step from the current project: the project to show, and the

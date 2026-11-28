@@ -83,6 +83,13 @@ historyTests = do
             let (p', h') = gain "lead" 0.3 40 (p, h)
             return (redoLabel h == Just "mute" && redoLabel h' == Nothing && undoLabel h' == Just "level"
                     && null (redo p' h'))
+        , check "a change reverted within the merge window leaves no step behind" $ do
+            let nudged = gain "bass" 1.0 0.8 (gain "bass" 0.5 0.4 start)          -- 1.0 -> 0.5 -> 1.0
+                retyped = typing score 1.2 (typing (score <> "x") 0 start)          -- type, then delete it
+                beyond = gain "bass" 1.0 5.0 (gain "bass" 0.5 0.4 start)            -- reverted too late to merge
+            return (undoDepth (snd nudged) == 0 && undoLabel (snd nudged) == Nothing
+                    && undoDepth (snd retyped) == 0
+                    && undoDepth (snd beyond) == 2)
         , check "changes that change nothing are not steps" $ do
             let same = typing score 0 start
             return (undoDepth (snd same) == 0)

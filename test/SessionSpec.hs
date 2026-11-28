@@ -41,7 +41,7 @@ import Sonora.Generate.Score (GenSettings (..))
 import Sonora.Project.Recovery (Found (..), RecoveryInfo (..), findAutosave)
 import Sonora.Project.Persistence (ProjectFile (..))
 import Sonora.Project.Types (ValidScore (..), Project (..))
-import Data.List (isPrefixOf)
+import Data.List (isPrefixOf, isSuffixOf)
 import Sonora.Audio.Audition (AuditionNote (..), holdSeconds)
 import Sonora.Synth.Patch (Patch (..), defaultPatch, lookupPresetPatch)
 import Sonora.Synth.Voice (VoiceConfig (..))
@@ -65,11 +65,12 @@ data Fakes = Fakes
     , audioFails    :: Bool
     , auditionDelayMs :: Int
     , realRenderAt  :: Maybe Int  -- ^ Render for real at this sample rate.
-    , recoveryIn    :: Maybe FilePath  -- ^ Autosave here, every 30 ms.
+    , recoveryIn    :: Maybe FilePath  -- ^ Autosave here.
+    , autosaveEvery :: Int             -- ^ Microseconds between autosaves.
     }
 
 fakes :: Fakes
-fakes = Fakes 0 False False 0 Nothing Nothing
+fakes = Fakes 0 False False 0 Nothing Nothing 30000
 
 -- | A fresh, empty folder for files a test writes.
 scratchDir :: String -> IO FilePath
@@ -146,7 +147,7 @@ withHarness f act = do
             , sessionTelemetryMicros = 20000
             , sessionAuditionRenderer = fakeAudition f notes
             , sessionRecoveryDir     = recoveryIn f
-            , sessionAutosaveMicros  = 30000
+            , sessionAutosaveMicros  = autosaveEvery f
             }
     s <- newSession cfg
     let emit e = atomicModifyIORef' eventLog (\es -> (e : es, ()))
@@ -869,6 +870,39 @@ scenarios =
                     && any ("damaged-autosave-" `isPrefixOf`) files && "autosave.sonoraproj" `notElem` files
                     && path ["available"] again == Just (Bool False) && path ["problem"] again == Nothing
                     && code r == InvalidValue))
+
+    , ("Discarding while an autosave is being written never brings it back", do
+        dir <- scratchDir "race-discard"
+        let big k = T.unlines ("track lead (lead):" : [ "    C4 quarter # " <> T.pack (show (k :: Int, i :: Int)) | i <- [1 .. 3000 :: Int] ])
+        withHarness fakes { recoveryIn = Just dir, autosaveEvery = 1 } $ \h -> do
+            let s = hSession h
+            back <- forM [1 .. 150] $ \k -> do
+                _ <- setScore s (hEmit h) (big k)
+                threadDelay (k `mod` 7 * 300)     -- let some autosaves start
+                _ <- discardRecovery s
+                threadDelay 15000                 -- any write still in flight lands now
+                (/= NoAutosave) <$> findAutosave dir
+            let n = length (filter id back)
+            when (n > 0) $ putStrLn ("    autosave came back after " ++ show n ++ " of 150 discards")
+            return (n == 0))
+
+    , ("Saving removes the autosave at once; closing leaves no partial files", do
+        dir <- scratchDir "race-save"
+        let file = dir </> "song.sonoraproj"
+        ok <- withHarness fakes { recoveryIn = Just dir, autosaveEvery = 1 } $ \h -> do
+            let s = hSession h
+            _ <- setScore s (hEmit h) scoreB
+            threadDelay 50000
+            written <- (/= NoAutosave) <$> findAutosave dir
+            Right _ <- saveProject s (Just file)
+            gone <- (== NoAutosave) <$> findAutosave dir    -- no waiting for the next round
+            _ <- setScore s (hEmit h) scoreC                -- unsaved again; the session then closes
+            return (written && gone)
+        files <- listDirectory dir
+        kept <- findAutosave dir
+        return $ ok && not (any (".part" `isSuffixOf`) files) && case kept of
+            Recoverable _ (ProjectFile p _) -> projectScoreText p == scoreC
+            _ -> False)
 
     , ("Every state-changing method is serial", withHarness fakes $ \h ->
         return (Map.keysSet (applicationMethods (hSession h)) == Set.insert "project.timing" (Set.insert "render.peaks" serialMethods)))

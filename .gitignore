@@ -7,3 +7,6 @@ dist-newstyle/
 *.dyn_hi
 .stack-work/
 target/
+
+# Renders from the README examples
+/*.wav
