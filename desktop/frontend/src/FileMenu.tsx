@@ -65,8 +65,19 @@ export function useFiles(session: Session, project: ProjectView | null) {
   };
 
   // Ask first when the open project has unsaved changes.
-  const guarded = (action: string, then: () => Promise<unknown>, extra: Partial<Question> = {}) => {
-    if (project?.file.modified) setAsking({ action, then, ...extra });
+  // Typing from the last moments may not have reached the engine yet, so it
+  // is sent first and the answer decides whether anything is unsaved.
+  const guarded = async (action: string, then: () => Promise<unknown>, extra: Partial<Question> = {}) => {
+    let modified = project?.file.modified ?? false;
+    try {
+      const v = await session.flush();
+      if (v) modified = v.file.modified;
+    } catch (e) {
+      // The typing could not be sent: treat it as unsaved and ask.
+      fail(e);
+      modified = true;
+    }
+    if (modified) setAsking({ action, then, ...extra });
     else then().catch(fail);
   };
 

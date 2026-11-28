@@ -182,16 +182,23 @@ export function useProject(ready: boolean) {
   );
 
   // Send typing the engine has not seen yet, so a file gets what is on screen.
-  const flush = useCallback(async () => {
+  // Returns the engine's view after the typing, or null when there was none.
+  const flush = useCallback(async (): Promise<ProjectView | null> => {
     window.clearTimeout(timer.current);
     const unsent = pending.current;
     pending.current = null;
-    if (unsent !== null) accept(await request<ProjectView>("project.setScore", { text: unsent }));
+    if (unsent === null) return null;
+    const v = await request<ProjectView>("project.setScore", { text: unsent });
+    accept(v);
+    return v;
   }, [accept]);
 
   // A new project, file or score: the editor takes its text.
   const take = useCallback(
     (v: ProjectView) => {
+      // Typing still waiting to be sent belongs to the text being replaced.
+      window.clearTimeout(timer.current);
+      pending.current = null;
       accept(v);
       setText(v.scoreText);
       return v;
@@ -269,6 +276,8 @@ export function useProject(ready: boolean) {
     command,
     files,
     report,
+    /** Send typing the engine has not seen; resolves with the view after it, or null. */
+    flush,
     undo: () => travel("history.undo").catch(report),
     redo: () => travel("history.redo").catch(report),
     /** Work from a session that ended without saving, if any. */

@@ -1,9 +1,9 @@
 // A plain textarea over a highlighted copy of the same text, with a gutter of
 // line numbers and bar labels. Native editing (undo, selection, input
 // methods) stays the browser's.
-import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef } from "react";
 import type { Diagnostic, TrackTiming, TransportView } from "./protocol";
-import { lines, offsetOfLine, soundingLines } from "./score";
+import { caretAfterChange, lines, offsetOfLine, soundingLines } from "./score";
 import { usePosition } from "./Transport";
 
 export const LINE_HEIGHT = 21;
@@ -36,6 +36,9 @@ interface Props {
   onCaretLine: (documentLine: number) => void;
   onSeek: (seconds: number) => void;
   barStarts: Map<number, number>;
+  /** The engine's undo and redo, for the text box's own Undo and Redo. */
+  onUndo?: () => void;
+  onRedo?: () => void;
 }
 
 const WORDS = /(#.*$|\/\/.*$)|("[^"]*")|\b(track|title|tempo|time|instrument|chord|rest|repeat|oscillator|cutoff|resonance|envelope)\b|\b(doubleWhole|whole|half|quarter|eighth|sixteenth|dotted)\b/g;
@@ -165,6 +168,42 @@ export const ScoreEditor = forwardRef<EditorHandle, Props>(function ScoreEditor(
     if (el) props.onCaretLine(props.firstLine + lines(el.value.slice(0, el.selectionStart)).length - 1);
   };
 
+  // When the text changes by something other than typing here (undo, redo),
+  // put the caret where the change was, not at the end, and keep the view
+  // still unless the change is out of sight.
+  const typed = useRef<string | null>(null);
+  const shown = useRef({ text: props.text, key: props.scrollKey });
+  useLayoutEffect(() => {
+    const el = area.current;
+    const before = shown.current;
+    shown.current = { text: props.text, key: props.scrollKey };
+    if (!el || before.key !== props.scrollKey || before.text === props.text || typed.current === props.text) return;
+    const at = caretAfterChange(before.text, props.text);
+    const top = el.scrollTop;
+    el.setSelectionRange(at, at);
+    const y = PAD + (lines(props.text.slice(0, at)).length - 1) * LINE_HEIGHT;
+    el.scrollTop = y < top || y + LINE_HEIGHT > top + el.clientHeight ? Math.max(0, y - el.clientHeight / 2) : top;
+    sync();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.text, props.scrollKey]);
+
+  // The text box's own Undo and Redo (context menu, keyboard) use the
+  // engine's history, like everywhere else.
+  const history = useRef({ undo: props.onUndo, redo: props.onRedo });
+  history.current = { undo: props.onUndo, redo: props.onRedo };
+  useEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    const route = (e: InputEvent) => {
+      const go = e.inputType === "historyUndo" ? history.current.undo : e.inputType === "historyRedo" ? history.current.redo : null;
+      if (!go) return;
+      e.preventDefault();
+      go();
+    };
+    el.addEventListener("beforeinput", route);
+    return () => el.removeEventListener("beforeinput", route);
+  }, []);
+
   useImperativeHandle(ref, () => ({
     reveal: (line, column) => {
       const el = area.current;
@@ -205,6 +244,7 @@ export const ScoreEditor = forwardRef<EditorHandle, Props>(function ScoreEditor(
           autoComplete="off"
           wrap="off"
           onChange={(e) => {
+            typed.current = e.target.value;
             props.onChange(e.target.value);
             caret();
           }}

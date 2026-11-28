@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Diagnostic, Outline, TrackTiming } from "../src/protocol.ts";
-import { barAround, barLabels, clampSize, shorten, lineAt, nextProblem, offsetOfLine, replaceSlice, sliceOf, sliceText, soundingLines } from "../src/score.ts";
+import { barAround, barLabels, caretAfterChange, clampSize, shorten, lineAt, nextProblem, offsetOfLine, replaceSlice, sliceOf, sliceText, soundingLines } from "../src/score.ts";
 
 const text = ["title \"T\"", "", "track a (lead):", "    C4 quarter", "    E4 half", "", "track b (bass):", "    C2 whole", ""].join("\n");
 const outline: Outline = { lines: 9, tracks: [{ name: "a", header: 3, last: 6 }, { name: "b", header: 7, last: 9 }] };
@@ -72,4 +72,14 @@ test("panel sizes stay within limits", () => {
   assert.equal(clampSize(10, 160, 320), 160);
   assert.equal(clampSize(999, 160, 320), 320);
   assert.equal(clampSize(200.6, 160, 320), 201);
+});
+
+test("after an undo the caret sits at the end of what changed", () => {
+  const base = "track a (lead):\n    C4 quarter\n    E4 half\n";
+  const typed = base.replace("C4 quarter", "C4 quarter D4");
+  assert.equal(caretAfterChange(typed, base), base.indexOf("C4 quarter") + "C4 quarter".length, "undoing typing puts it where the typing began");
+  assert.equal(caretAfterChange(base, typed), typed.indexOf(" D4") + 3, "redoing puts it after the redone text");
+  assert.equal(caretAfterChange(base, base + "x"), base.length + 1);
+  assert.equal(caretAfterChange(base, ""), 0);
+  assert.equal(caretAfterChange("aaa", "aa"), 2, "repeated letters still land inside the text");
 });

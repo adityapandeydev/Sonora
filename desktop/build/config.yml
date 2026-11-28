@@ -8,7 +8,7 @@ info:
   productName: "Sonora" # The name of the application
   productIdentifier: "io.sonora.desktop" # The unique product identifier
   description: "Music composition and synthesis" # The application description
-  copyright: "Sonora" # Copyright text
+  copyright: "Copyright (c) 2026 Aditya Pandey" # Copyright text
   comments: "Sonora desktop host" # Comments
   version: "0.1.0" # The application version
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)

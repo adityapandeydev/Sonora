@@ -22,7 +22,9 @@ export function RecoveryDialog({ found, onRestore, onDiscard, onDone }: Props) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const open = found?.available === true;
-  const name = found?.name ?? (found?.title ? `"${found.title}"` : "an untitled project");
+  // A score without a title reads "Untitled"; name it as the top bar does.
+  const titled = found?.title && found.title !== "Untitled" ? found.title : null;
+  const name = found?.name ?? (titled ? `"${titled}"` : "an untitled project");
   const at = when(found?.savedAt);
 
   const act = async (f: () => Promise<unknown>) => {

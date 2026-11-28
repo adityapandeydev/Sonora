@@ -87,3 +87,17 @@ export function shorten(name: string, max = 24): string {
 
 /** A panel size kept within its limits. */
 export const clampSize = (size: number, min: number, max: number): number => Math.round(Math.min(max, Math.max(min, size)));
+
+/**
+ * Where the caret belongs after the text changed from `before` to `after`
+ * by something other than typing here (undo, redo): at the end of the part
+ * that changed, as an editor's own undo would leave it.
+ */
+export function caretAfterChange(before: string, after: string): number {
+  const shortest = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shortest && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < shortest - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+  return after.length - end;
+}

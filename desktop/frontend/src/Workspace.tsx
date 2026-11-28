@@ -27,6 +27,8 @@ interface Props {
   onRetryRender: () => void;
   /** Offered when the shown error can be put away. */
   onDismissError?: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
   onCancelRender: () => void;
   /** Send a project command; resolves once the engine has applied it. */
   onCommand: (command: unknown) => Promise<unknown>;
@@ -202,8 +204,10 @@ export function Workspace(props: Props) {
     else props.onLoop(transport.loopActive ? null : { start: 0, end: duration });
   };
 
-  useEffect(() => {
-    const keys = (e: KeyboardEvent) => {
+  // The listener is registered once and calls the latest handler, so
+  // re-renders during playback do not re-register it.
+  const shortcutKeys = useRef<(e: KeyboardEvent) => void>(() => {});
+  shortcutKeys.current = (e: KeyboardEvent) => {
       // A dialog has the keyboard to itself.
       if (document.querySelector("dialog[open]")) return;
       const ctrl = e.ctrlKey || e.metaKey;
@@ -233,9 +237,11 @@ export function Workspace(props: Props) {
         setTimeout(() => editor.current?.focus());
       }
     };
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => shortcutKeys.current(e);
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  });
+  }, []);
 
   const lanes: Lane[] = (timing ?? []).map((t) => {
     const i = tracks.findIndex((x) => x.id === t.track);
@@ -271,6 +277,8 @@ export function Workspace(props: Props) {
         onChange={edit}
         onCaretLine={onCaretLine}
         onSeek={onSeek}
+        onUndo={props.onUndo}
+        onRedo={props.onRedo}
       />
       {diagnostics.length > 0 ? (
         <div className="problems" aria-label="Problems">

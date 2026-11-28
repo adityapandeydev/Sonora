@@ -51,9 +51,14 @@ export default function App() {
 
   // File and history shortcuts, outside dialogs. Undo belongs to the
   // engine everywhere, the score editor included.
+  // Registered once; the handler reads the latest actions through a ref, so
+  // frequent re-renders (playback telemetry) do not re-register it.
+  const shortcuts = useRef({ files, session });
+  shortcuts.current = { files, session };
   useEffect(() => {
     if (!ready) return;
     const keys = (e: KeyboardEvent) => {
+      const { files, session } = shortcuts.current;
       if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector("dialog[open]")) return;
       const k = e.key.toLowerCase();
       const run =
@@ -69,7 +74,7 @@ export default function App() {
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  });
+  }, [ready]);
 
   // Each time an engine becomes ready, ask it about work left unsaved.
   const [recovery, setRecovery] = useState<RecoveryCheck | null>(null);
@@ -112,7 +117,8 @@ export default function App() {
   // A score without a title is named by its file.
   const songTitle = ready && project.song?.title && project.song.title !== "Untitled" ? project.song.title : null;
   const heading = ready ? (songTitle ?? fileName) : "Sonora";
-  const edited = project?.file.modified ?? false;
+  // Typing not yet sent to the engine counts as an edit too.
+  const edited = (project?.file.modified ?? false) || (project !== null && text !== null && text !== project.scoreText);
   useEffect(() => {
     document.title = ready ? `${fileName}${edited ? " (edited)" : ""} - Sonora` : "Sonora";
   }, [ready, fileName, edited]);
@@ -189,6 +195,8 @@ export default function App() {
           onVolume={session.setVolume}
           onRetryRender={session.retryRender}
           onCancelRender={session.cancelRender}
+          onUndo={session.undo}
+          onRedo={session.redo}
           onCommand={session.command}
           onAct={session.act}
         />
